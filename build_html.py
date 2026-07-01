@@ -43,11 +43,59 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
   #sidebar {
     width: 400px;
-    min-width: 320px;
+    min-width: 280px;
+    max-width: 80vw;
     border-right: 1px solid var(--border);
     display: flex;
     flex-direction: column;
     background: var(--panel);
+    flex-shrink: 0;
+  }
+  #resizer {
+    width: 6px;
+    flex-shrink: 0;
+    cursor: col-resize;
+    background: transparent;
+  }
+  #resizer:hover, #resizer.dragging { background: var(--accent); }
+  #back-btn {
+    display: none;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 6px 12px;
+    font-size: 13px;
+    cursor: pointer;
+    margin-bottom: 16px;
+  }
+  #tooltip {
+    position: fixed;
+    z-index: 2000;
+    background: #010409;
+    border: 1px solid var(--accent);
+    color: var(--text);
+    padding: 9px 13px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    line-height: 1.55;
+    max-width: 320px;
+    pointer-events: none;
+    opacity: 0;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.55);
+    transition: opacity 0.08s;
+  }
+  #tooltip.show { opacity: 1; }
+  .has-tip { cursor: help; }
+  @media (max-width: 760px) {
+    body { overflow: visible; height: auto; }
+    #resizer { display: none; }
+    #sidebar { width: 100% !important; max-width: 100%; min-width: 0; height: 100vh; }
+    #detail { max-width: 100%; padding: 20px 16px; }
+    body.item-open #sidebar { display: none; }
+    body:not(.item-open) #detail { display: none; }
+    #back-btn { display: inline-block; }
+    #tooltip { max-width: 85vw; }
   }
   #hero {
     width: 100%;
@@ -261,7 +309,7 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
     <div id="controls-row">
       <div id="tabs">
         <div class="tab active" data-cat="all">Todos</div>
-        <div class="tab daily" data-cat="daily">⭐ Dia a dia</div>
+        <div class="tab daily has-tip" data-cat="daily" data-tip="daily">⭐ Dia a dia</div>
         <div class="tab" data-cat="skill">🧩 Skills</div>
         <div class="tab" data-cat="agent">🤖 Agents</div>
         <div class="tab" data-cat="command">⚡ Commands</div>
@@ -276,7 +324,9 @@ HTML_TEMPLATE = r"""<!DOCTYPE html>
   <div id="count"></div>
   <div id="list"></div>
 </div>
+<div id="resizer"></div>
 <div id="detail"><div id="empty">Selecione um item na lista à esquerda para ver a descrição completa.</div></div>
+<div id="tooltip"></div>
 
 <script id="catalog-data" type="application/json">__CATALOG_JSON__</script>
 <script>
@@ -325,6 +375,39 @@ function mdToHtml(md) {
 }
 
 const CAT_ICON = { skill: '🧩', agent: '🤖', command: '⚡' };
+const CAT_EXPLAIN = {
+  skill: '<b>🧩 Skill</b> — um "manual de instruções" que o Claude consulta quando precisa fazer uma tarefa específica melhor (ex: revisar segurança, escrever teste). Não roda sozinho: é ativado conforme o pedido combina com o que ele ensina.',
+  agent: '<b>🤖 Agent</b> — um "assistente especializado" dentro do Claude Code, com um papel focado (ex: revisor de código, arquiteto). Você aciona um agent pra uma tarefa específica e ele trabalha com mais autonomia que uma skill.',
+  command: '<b>⚡ Command</b> — um atalho de texto (ex: <code>/code-review</code>) que dispara uma automação ou fluxo de trabalho pronto, sem precisar explicar tudo de novo toda vez.',
+  daily: '<b>⭐ Dia a dia</b> — 30 itens escolhidos à mão (dos 436) por serem os que mais valem a pena no uso diário. Cada um tem uma explicação de por que ele ajuda.',
+};
+
+const tooltipEl = document.getElementById('tooltip');
+function showTooltip(evt, html) {
+  tooltipEl.innerHTML = html;
+  tooltipEl.classList.add('show');
+  const x = Math.min(evt.clientX + 16, window.innerWidth - tooltipEl.offsetWidth - 16);
+  const y = Math.min(evt.clientY + 16, window.innerHeight - tooltipEl.offsetHeight - 16);
+  tooltipEl.style.left = Math.max(8, x) + 'px';
+  tooltipEl.style.top = Math.max(8, y) + 'px';
+}
+function moveTooltip(evt) {
+  if (!tooltipEl.classList.contains('show')) return;
+  const x = Math.min(evt.clientX + 16, window.innerWidth - tooltipEl.offsetWidth - 16);
+  const y = Math.min(evt.clientY + 16, window.innerHeight - tooltipEl.offsetHeight - 16);
+  tooltipEl.style.left = Math.max(8, x) + 'px';
+  tooltipEl.style.top = Math.max(8, y) + 'px';
+}
+function hideTooltip() {
+  tooltipEl.classList.remove('show');
+}
+function wireTooltip(el, html) {
+  if (!el) return;
+  el.classList.add('has-tip');
+  el.addEventListener('mouseenter', (e) => showTooltip(e, html));
+  el.addEventListener('mousemove', moveTooltip);
+  el.addEventListener('mouseleave', hideTooltip);
+}
 
 function render() {
   const list = document.getElementById('list');
@@ -343,7 +426,14 @@ function render() {
     div.className = 'item' + (realIdx === selectedIdx ? ' selected' : '');
     div.innerHTML = `${item.daily ? '<span class="star">⭐</span>' : ''}<span class="badge ${item.category}">${CAT_ICON[item.category]} ${item.category}</span><span class="id">${item.id}</span>
       <div class="desc">${desc(item)}</div>`;
-    div.onclick = () => { selectedIdx = realIdx; renderDetail(); render(); };
+    div.onclick = () => {
+      selectedIdx = realIdx;
+      renderDetail();
+      render();
+      document.body.classList.add('item-open');
+    };
+    wireTooltip(div.querySelector('.badge'), CAT_EXPLAIN[item.category]);
+    wireTooltip(div.querySelector('.desc'), desc(item));
     list.appendChild(div);
   });
 }
@@ -363,6 +453,7 @@ function renderDetail() {
     ? `<div class="daily-box"><b>⭐ Uso no dia a dia:</b> ${item.dailyReason}</div>`
     : '';
   el.innerHTML = `
+    <button id="back-btn">← Voltar pra lista</button>
     <h2>${item.daily ? '⭐ ' : ''}${item.id}</h2>
     <div class="meta-row">${metaBits.join(' &nbsp;·&nbsp; ')}</div>
     <div class="lead">${desc(item)}</div>
@@ -370,6 +461,8 @@ function renderDetail() {
     <div class="lang-note">Tradução automática (PT-BR) preservando blocos de código, comandos e nomes técnicos no original. Troque pra EN no topo pra ver o texto-fonte em inglês.</div>
     <div class="prose">${mdToHtml(body(item))}</div>
   `;
+  el.querySelector('#back-btn').onclick = () => document.body.classList.remove('item-open');
+  wireTooltip(el.querySelector('.badge'), CAT_EXPLAIN[item.category]);
   el.scrollTop = 0;
 }
 
@@ -385,6 +478,28 @@ document.querySelectorAll('.tab').forEach(tab => {
     activeCat = tab.dataset.cat;
     render();
   });
+  const tipKey = tab.dataset.tip || tab.dataset.cat;
+  if (CAT_EXPLAIN[tipKey]) wireTooltip(tab, CAT_EXPLAIN[tipKey]);
+});
+
+const resizer = document.getElementById('resizer');
+const sidebarEl = document.getElementById('sidebar');
+let isResizing = false;
+resizer.addEventListener('mousedown', () => {
+  isResizing = true;
+  resizer.classList.add('dragging');
+  document.body.style.userSelect = 'none';
+});
+document.addEventListener('mousemove', (e) => {
+  if (!isResizing) return;
+  const w = Math.min(Math.max(e.clientX, 280), Math.round(window.innerWidth * 0.8));
+  sidebarEl.style.width = w + 'px';
+});
+document.addEventListener('mouseup', () => {
+  if (!isResizing) return;
+  isResizing = false;
+  resizer.classList.remove('dragging');
+  document.body.style.userSelect = '';
 });
 
 document.querySelectorAll('#lang-toggle button').forEach(btn => {
